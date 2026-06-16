@@ -14,7 +14,6 @@ Unlike traditional digital dictionaries with pre-built word lists, this applicat
 - **Robust Exception Handling**: Media rendering pipelines encapsulate missing assets using an automated redirect to a native `placeholder.jpg`.
 - **Integrated Browser Hook**: Features a "Google It" widget. Users can map their local browser via the `Set Browser` button (pointing to `chrome.exe`) to instantly research unfamiliar words online.
 - **Interactive Quiz Module**: A built-in testing system that leverages the stored database to drill vocabulary and reinforce retention.
-- **SQL Security**: All transactional queries use placeholder parameters (`?`) to mitigate SQL-injection vulnerabilities.
 - **Performance Optimization**: Implements SQL pagination (`LIMIT` and `OFFSET`) to fetch data in smooth blocks of 29 items, preventing UI freezes.
 - **Language Scope**: Currently optimized strictly as an English-Russian dictionary. Architecture for multi-language dictionary scaling is planned for future releases.
 - **Gamified Retention**: Includes an interactive Quiz module with persistent streak tracking (developer's personal testing record stands at an uninterrupted **212-word streak**).
