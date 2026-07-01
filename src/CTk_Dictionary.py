@@ -1,19 +1,44 @@
-import customtkinter
-from customtkinter import filedialog
-from PIL import Image
 import sqlite3
 import webbrowser
 import random
 import os
+import sys
+from pathlib import Path
 import time
 import shutil
 import re
+from enum import Enum
+import customtkinter
+from customtkinter import filedialog
+from PIL import Image
 
 
 root = customtkinter.CTk(fg_color='#D3FFCF')
 root.geometry('950x850')
 root.title('My dictionary')
 root.resizable(width=False, height=False)
+
+if getattr(sys, 'frozen', False):
+    BASE_DIR = Path(sys.executable).resolve().parent
+else:
+    BASE_DIR = Path(__file__).resolve().parent
+
+changepic_filepath = BASE_DIR / "pics" / "placeholder.jpg"
+template = BASE_DIR / "pics" / "placeholder.jpg"
+
+
+class MenuState(str, Enum):
+    MAIN_MENU = "main menu"
+    OPTION_MENU = "option menu"
+
+
+class QueryState(str, Enum):
+    ALL_WORDS = "all words"
+    WITHOUT_CONTEXT = "w/o context"
+    WITHOUT_PICTURE = "w/o picture"
+    RANDOM_10 = "random 10"
+    LVL_PREFIX = "lvl "
+
 
 correct_answers_inarow_count = 0
 page_classic = 0
@@ -25,17 +50,21 @@ page_lvl_2 = 0
 page_lvl_3 = 0
 page_lvl_4 = 0
 page_lvl_5 = 0
-query_state = 'all words'
-state_menu = 'main menu'
+
+state_menu = MenuState.MAIN_MENU
+query_state = QueryState.ALL_WORDS
+
 quiz_widgets_container = []
-current_folder = os.getcwd()
-changepic_filepath = f'{current_folder}\\pics\\placeholder.jpg'
-template = f'{current_folder}\\pics\\placeholder.jpg'
 
-conn = sqlite3.connect('WordsDB.sqlite')
-cur = conn.cursor()
 
-cur.execute('''
+def get_db_connection():
+    return sqlite3.connect(BASE_DIR / "WordsDB.sqlite")
+
+
+conn = get_db_connection()
+init_cur = conn.cursor()
+
+init_cur.execute('''
     CREATE TABLE IF NOT EXISTS Words (
     Word TEXT,
     Translation TEXT,
@@ -47,18 +76,19 @@ cur.execute('''
     )
     ''')
 
-cur.execute('''CREATE TABLE IF NOT EXISTS Quiz (
+init_cur.execute('''CREATE TABLE IF NOT EXISTS Quiz (
         quizcount INTEGER,
         browserpath TEXT
     )''')
 
-cur.execute("SELECT COUNT(*) FROM Quiz")
-count = cur.fetchone()[0]
+init_cur.execute("SELECT COUNT(*) FROM Quiz")
+count = init_cur.fetchone()[0]
 
 if count == 0:
-    cur.execute('INSERT INTO Quiz (quizcount) VALUES (0)')
+    init_cur.execute('INSERT INTO Quiz (quizcount) VALUES (0)')
 
 conn.commit()
+init_cur.close()
 
 
 class WordBox:
@@ -69,25 +99,24 @@ class WordBox:
                  word='',
                  translation='',
                  context='',
-                 img_path=f'{current_folder}\\pics\\placeholder.jpg',
+                 img_name="placeholder.jpg",
                  word_id=''):
         word_fontsize = 23
         translation_fontsize = 23
         context_fontsize = 16
         self.word_id = word_id
 
+        full_path = BASE_DIR / "pics" / img_name
+
         try:
             self.label_image = customtkinter.CTkImage(
-                Image.open(f'{current_folder}\\pics\\{img_path}'),
+                Image.open(full_path),
                 size=(150, 150))
         except:
+            placeholder_path = BASE_DIR / "pics" / "placeholder.jpg"
             self.label_image = customtkinter.CTkImage(
-                Image.open(f'{current_folder}\\pics\\placeholder.jpg'),
+                Image.open(placeholder_path),
                 size=(150, 150))
-            conn = sqlite3.connect('WordsDB.sqlite')
-            cur = conn.cursor()
-            cur.execute('''UPDATE Words SET PICLINK = NULL WHERE PICLINK = ?''', (img_path,))
-            conn.commit()
 
         if len(word) > 42:
             word_fontsize = 17
@@ -181,7 +210,7 @@ def create_wordboxes(set_of_instances):
                 word=word[0],
                 translation=word[1],
                 context='',
-                img_path=word[3],
+                img_name=word[3],
                 word_id=word[4]
             )
         elif word[3] is None:
@@ -189,7 +218,7 @@ def create_wordboxes(set_of_instances):
                 word=word[0],
                 translation=word[1],
                 context=word[2],
-                img_path=template,
+                img_name=template,
                 word_id=word[4],
             )
         else:
@@ -197,13 +226,8 @@ def create_wordboxes(set_of_instances):
                 word=word[0],
                 translation=word[1],
                 context=word[2],
-                img_path=word[3],
+                img_name=word[3],
                 word_id=word[4])
-
-
-def replace_slsh_to_bslsh(path):
-    result = path.replace('/', '\\')
-    return result
 
 
 def switcher():
@@ -220,7 +244,6 @@ def switcher():
 
 
 def start_program():
-    conn = sqlite3.connect('WordsDB.sqlite')
     cur = conn.cursor()
 
     cur.execute("SELECT COUNT(*) FROM Words")
@@ -228,8 +251,7 @@ def start_program():
 
     if total_words == 0:
         cur.close()
-        conn.close()
-        # show_empty_dictionary_message()
+        # нужно дописать логику всплывающего окна с сообщением об отсуствии слов в базе данных
         return
 
     cur.execute('''SELECT Word, Translation, Context, PICLINK,
@@ -242,10 +264,13 @@ def start_program():
 def changepic(label_image, inner_picframe, inner_piclabel, option_frame):
     global changepic_filepath
     changepic_filepath = filedialog.askopenfilename()
-    file_formats = ['jpg', 'png', 'jpeg', 'JPG']
+    file_extensions = {'.jpg', '.png', '.jpeg'}
 
-    if changepic_filepath == '' or changepic_filepath.split('.')[1] not in file_formats:
+    if not changepic_filepath or Path(changepic_filepath).suffix.lower() not in file_extensions:
         return
+
+    changepic_filepath = Path(changepic_filepath)
+
     label_image = customtkinter.CTkImage(
             Image.open(changepic_filepath),
             size=(150, 150))
@@ -263,110 +288,83 @@ def save_changes_button(option_word_entry, option_translation_entry,
                         button_option_savechanges, option_frame, label_image,
                         level_option_number, delete_word_button, button_option_google_it
                         ):
+
+    cur = conn.cursor()
+
+    page_lvl_dict = {
+        0: page_lvl_0,
+        1: page_lvl_1,
+        2: page_lvl_2,
+        3: page_lvl_3,
+        4: page_lvl_4,
+        5: page_lvl_5
+    }
+
     word_content = option_word_entry.get()
     translation_content = option_translation_entry.get()
     context_content = option_context_entry.get()
+
     if len(context_content) > 220 or len(word_content) > 115 or len(translation_content) > 115:
+        cur.close()
         return
+
     global state_menu, changepic_filepath
-    state_menu = 'main menu'
+    state_menu = MenuState.MAIN_MENU
     options_box.configure(state='normal')
 
-    conn = sqlite3.connect('WordsDB.sqlite')
-    cur = conn.cursor()
-    word_content = option_word_entry.get()
-    translation_content = option_translation_entry.get()
-    context_content = option_context_entry.get()
+    if changepic_filepath and changepic_filepath != template:
+        pics_directory = BASE_DIR / 'pics'
 
-    if changepic_filepath != template and changepic_filepath != '':
-        if f'{os.getcwd()}\\pics' in replace_slsh_to_bslsh(changepic_filepath):
-            cur.execute('''UPDATE Words SET Word = ?, Translation = ?, Context = ?, PICLINK = ? WHERE ID = ? ''',
-                        (word_content, translation_content, context_content, changepic_filepath, word_id))
+        if changepic_filepath.resolve().parent == pics_directory.resolve():
+            picture_name = changepic_filepath.name
         else:
-            picture_name = changepic_filepath.split('/')[-1]
-            file_destination = f'{os.getcwd()}\\pics\\' + picture_name
+            picture_name = changepic_filepath.name
+            file_destination = pics_directory / picture_name
+
             shutil.copyfile(changepic_filepath, file_destination)
-            image = Image.open(file_destination)
-            new_image = image.resize((150, 150))
-            os.remove(file_destination)
-            new_image.save(file_destination)
-            cur.execute('''UPDATE Words SET Word = ?, Translation = ?, Context = ?, PICLINK = ? WHERE ID = ? ''',
-                        (word_content, translation_content, context_content, picture_name, word_id))
-    elif changepic_filepath == template or changepic_filepath == '':
-        cur.execute('''UPDATE Words SET Word = ?, Translation = ?, Context = ? WHERE ID = ? ''',
-                    (word_content, translation_content, context_content, word_id))
+
+            with Image.open(file_destination) as img:
+                resized_img = img.resize((150, 150))
+                resized_img.save(file_destination)
+
+        cur.execute(
+            '''UPDATE Words SET Word = ?, Translation = ?, Context = ?, PICLINK = ? WHERE ID = ?''',
+            (word_content, translation_content, context_content, picture_name, word_id)
+        )
+
+    else:
+        cur.execute(
+            '''UPDATE Words SET Word = ?, Translation = ?, Context = ? WHERE ID = ?''',
+            (word_content, translation_content, context_content, word_id)
+        )
+
     conn.commit()
-    if query_state == 'all words':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
+
+    if query_state == QueryState.ALL_WORDS:
         cur.execute('SELECT Word, Translation, Context, PICLINK, ID FROM Words ORDER BY ID DESC LIMIT 29 OFFSET ?',
                     (page_classic * 29,))
 
-    elif query_state == 'w/o context':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
+    elif query_state == QueryState.WITHOUT_CONTEXT:
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
                              ID FROM Words WHERE Context IS NULL ORDER BY ID DESC LIMIT 29 OFFSET ?''',
                     (page_no_contx * 29,))
 
-    elif query_state == 'w/o picture':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
+    elif query_state == QueryState.WITHOUT_PICTURE:
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
                              ID FROM Words WHERE PICLINK IS NULL ORDER BY ID DESC LIMIT 29 OFFSET ?''',
                     (page_no_pic * 29,))
 
-    elif query_state == 'lvl 0':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
+    elif query_state.startswith(QueryState.LVL_PREFIX):
+        lvl_number = int(query_state.split(QueryState.LVL_PREFIX)[-1])
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 0 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_0 * 29,))
+                             ID FROM Words WHERE Status = ? ORDER BY ID DESC LIMIT 29 OFFSET ?''',
+                    (lvl_number, page_lvl_dict[lvl_number] * 29,))
 
-    elif query_state == 'lvl 1':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 1 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_1 * 29,))
-
-    elif query_state == 'lvl 2':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 2 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_2 * 29,))
-
-    elif query_state == 'lvl 3':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 3 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_3 * 29,))
-
-    elif query_state == 'lvl 4':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 4 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_4 * 29,))
-
-    elif query_state == 'lvl 5':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 5 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_5 * 29,))
-
-    elif query_state == 'random 10':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
+    elif query_state == QueryState.RANDOM_10:
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
                      ID FROM Words ORDER BY RANDOM() LIMIT 10''')
 
     recs = cur.fetchall()
-    conn.commit()
-    cur.close()
     option_word_entry.destroy()
     option_translation_entry.destroy()
     option_context_entry.destroy()
@@ -381,108 +379,46 @@ def save_changes_button(option_word_entry, option_translation_entry,
 
     changepic_filepath = template
 
+    cur.close()
     create_wordboxes(recs)
 
 
-def rightbutton():
-    global page_classic
-    global page_no_contx
-    global page_no_pic
-    global state_menu
-    global query_state
+def right_button():
+    global page_classic, page_no_contx, page_no_pic
     global page_lvl_0, page_lvl_1, page_lvl_2, page_lvl_3, page_lvl_4, page_lvl_5
-    if state_menu != 'main menu':
+
+    if state_menu != MenuState.MAIN_MENU or query_state == QueryState.RANDOM_10:
         return
-    if query_state == 'random 10':
-        return
-    if query_state == 'all words':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
+
+    cur = conn.cursor()
+
+    if query_state == QueryState.ALL_WORDS:
         page_classic += 1
         cur.execute('SELECT Word, Translation, Context, PICLINK, ID FROM Words ORDER BY ID DESC LIMIT 29 OFFSET ?',
                     (page_classic * 29,))
-        recs = cur.fetchall()
-        cur.close()
 
-    elif query_state == 'w/o context':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
+    elif query_state == QueryState.WITHOUT_CONTEXT:
         page_no_contx += 1
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
                              ID FROM Words WHERE Context IS NULL ORDER BY ID DESC LIMIT 29 OFFSET ?''',
                     (page_no_contx * 29,))
-        recs = cur.fetchall()
-        cur.close()
 
-    elif query_state == 'w/o picture':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
+    elif query_state == QueryState.WITHOUT_PICTURE:
         page_no_pic += 1
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
                              ID FROM Words WHERE PICLINK IS NULL ORDER BY ID DESC LIMIT 29 OFFSET ?''',
                     (page_no_pic * 29,))
-        recs = cur.fetchall()
-        cur.close()
 
-    elif query_state == 'lvl 0':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        page_lvl_0 += 1
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 0 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_0 * 29,))
-        recs = cur.fetchall()
-        cur.close()
+    elif query_state.startswith(QueryState.LVL_PREFIX):
+        lvl_number = int(query_state.split(QueryState.LVL_PREFIX)[-1])
+        var_name = f"page_lvl_{lvl_number}"
 
-    elif query_state == 'lvl 1':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        page_lvl_1 += 1
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 1 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_1 * 29,))
-        recs = cur.fetchall()
-        cur.close()
+        globals()[var_name] += 1
+        current_page = globals()[var_name]
 
-    elif query_state == 'lvl 2':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        page_lvl_2 += 1
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 2 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_2 * 29,))
-        recs = cur.fetchall()
-        cur.close()
-
-    elif query_state == 'lvl 3':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        page_lvl_3 += 1
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 3 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_3 * 29,))
-        recs = cur.fetchall()
-        cur.close()
-
-    elif query_state == 'lvl 4':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        page_lvl_4 += 1
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 4 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_4 * 29,))
-        recs = cur.fetchall()
-        cur.close()
-
-    elif query_state == 'lvl 5':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        page_lvl_5 += 1
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 5 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_5 * 29,))
-        recs = cur.fetchall()
-        cur.close()
+                             ID FROM Words WHERE Status = ? ORDER BY ID DESC LIMIT 29 OFFSET ?''',
+                    (lvl_number, current_page * 29,))
 
     for instance in WordBox.instances:
         instance.inner_Button.destroy()
@@ -491,112 +427,60 @@ def rightbutton():
         instance.inner_LabelContext.destroy()
         instance.inner_LabelTranslation.destroy()
         instance.inner_LabelWord.destroy()
+
     WordBox.button_container.clear()
     WordBox.instances.clear()
+
+    recs = cur.fetchall()
+    cur.close()
 
     create_wordboxes(recs)
 
 
-def lefttbutton():
-    global page_classic
-    global page_no_contx
-    global page_no_pic
-    global state_menu
-    global query_state
+def left_button():
+    global page_classic, page_no_contx, page_no_pic
     global page_lvl_0, page_lvl_1, page_lvl_2, page_lvl_3, page_lvl_4, page_lvl_5
-    if state_menu != 'main menu':
+
+    if state_menu != MenuState.MAIN_MENU or query_state == QueryState.RANDOM_10:
         return
-    if query_state == 'random 10':
-        return
-    if query_state == 'all words':
+
+    cur = conn.cursor()
+
+    if query_state == QueryState.ALL_WORDS:
         if page_classic > 0:
             page_classic -= 1
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
         cur.execute('SELECT Word, Translation, Context, PICLINK, ID FROM Words ORDER BY ID DESC LIMIT 29 OFFSET ?',
                     (page_classic * 29,))
-        recs = cur.fetchall()
-        cur.close()
-    elif query_state == 'w/o context':
+
+    elif query_state == QueryState.WITHOUT_CONTEXT:
         if page_no_contx > 0:
             page_no_contx -= 1
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                                     ID FROM Words WHERE Context IS NULL ORDER BY ID DESC LIMIT 29 OFFSET ?''',
+                             ID FROM Words WHERE Context IS NULL ORDER BY ID DESC LIMIT 29 OFFSET ?''',
                     (page_no_contx * 29,))
-        recs = cur.fetchall()
-        cur.close()
-    elif query_state == 'w/o picture':
+
+    elif query_state == QueryState.WITHOUT_PICTURE:
         if page_no_pic > 0:
             page_no_pic -= 1
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                                     ID FROM Words WHERE PICLINK IS NULL ORDER BY ID DESC LIMIT 29 OFFSET ?''',
+                             ID FROM Words WHERE PICLINK IS NULL ORDER BY ID DESC LIMIT 29 OFFSET ?''',
                     (page_no_pic * 29,))
-        recs = cur.fetchall()
-        cur.close()
-    elif query_state == 'lvl 0':
-        if page_lvl_0 > 0:
-            page_lvl_0 -= 1
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
+
+    elif query_state.startswith(QueryState.LVL_PREFIX):
+        lvl_number = int(query_state.split(QueryState.LVL_PREFIX)[-1])
+        var_name = f"page_lvl_{lvl_number}"
+
+        if globals()[var_name] > 0:
+            globals()[var_name] -= 1
+
+        current_page = globals()[var_name]
+
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 0 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_0 * 29,))
-        recs = cur.fetchall()
-        cur.close()
-    elif query_state == 'lvl 1':
-        if page_lvl_1 > 0:
-            page_lvl_1 -= 1
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 1 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_1 * 29,))
-        recs = cur.fetchall()
-        cur.close()
-    elif query_state == 'lvl 2':
-        if page_lvl_2 > 0:
-            page_lvl_2 -= 1
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 2 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_2 * 29,))
-        recs = cur.fetchall()
-        cur.close()
-    elif query_state == 'lvl 3':
-        if page_lvl_3 > 0:
-            page_lvl_3 -= 1
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 3 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_3 * 29,))
-        recs = cur.fetchall()
-        cur.close()
-    elif query_state == 'lvl 4':
-        if page_lvl_4 > 0:
-            page_lvl_4 -= 1
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 4 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_4 * 29,))
-        recs = cur.fetchall()
-        cur.close()
-    elif query_state == 'lvl 5':
-        if page_lvl_5 > 0:
-            page_lvl_5 -= 1
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                             ID FROM Words WHERE Status = 5 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_5 * 29,))
-        recs = cur.fetchall()
-        cur.close()
+                             ID FROM Words WHERE Status = ? ORDER BY ID DESC LIMIT 29 OFFSET ?''',
+                    (lvl_number, current_page * 29,))
+
+    recs = cur.fetchall()
+    cur.close()
 
     for instance in WordBox.instances:
         instance.inner_Button.destroy()
@@ -605,6 +489,7 @@ def lefttbutton():
         instance.inner_LabelContext.destroy()
         instance.inner_LabelTranslation.destroy()
         instance.inner_LabelWord.destroy()
+
     WordBox.button_container.clear()
     WordBox.instances.clear()
 
@@ -612,46 +497,55 @@ def lefttbutton():
 
 
 def find_word_button():
-    global state_menu
-    if state_menu != 'main menu':
+    if state_menu != MenuState.MAIN_MENU:
         return
-    conn = sqlite3.connect('WordsDB.sqlite')
-    cur = conn.cursor()
-    word = find_words_entry.get()
-    if word == '' or len(word) < 3:
-        cur.close()
-        return
-    word = word.lower()
-    if bool(re.search('[a-z]', word)) is True:
-        word = '%' + word + '%'
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-         ID FROM Words WHERE  Word LIKE ? ORDER BY LENGTH(Word) ''',
-                    (word,))
-    elif bool(re.search('[а-я]', word)) is True:
-        word = '%' + word + '%'
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                 ID FROM Words WHERE  Translation LIKE ? ORDER BY LENGTH(Translation) ''',
-                    (word,))
-    else:
-        cur.close()
-        return
-    recs = cur.fetchall()
-    if len(recs) == 0:
-        cur.close()
-        return
-    else:
-        cur.close()
-        for instance in WordBox.instances:
-            instance.inner_Button.destroy()
-            instance.outer_frame.destroy()
-            instance.inner_PicFrame.destroy()
-            instance.inner_LabelContext.destroy()
-            instance.inner_LabelTranslation.destroy()
-            instance.inner_LabelWord.destroy()
-        WordBox.button_container.clear()
-        WordBox.instances.clear()
 
-        create_wordboxes(recs)
+    word = find_words_entry.get().strip()
+
+    if not word or len(word) < 3:
+        return
+
+    word = word.lower()
+    search_pattern = f"%{word}%"
+
+    cur = conn.cursor()
+
+    if re.search("[a-z]", word):
+        cur.execute(
+            """SELECT Word, Translation, Context, PICLINK, ID FROM Words 
+                       WHERE Word LIKE ? ORDER BY LENGTH(Word)""",
+            (search_pattern,),
+        )
+
+    elif re.search("[а-я]", word):
+        cur.execute(
+            """SELECT Word, Translation, Context, PICLINK, ID FROM Words 
+                       WHERE Translation LIKE ? ORDER BY LENGTH(Translation)""",
+            (search_pattern,),
+        )
+
+    else:
+        cur.close()
+        return
+
+    recs = cur.fetchall()
+    cur.close()
+
+    if not recs:
+        return
+
+    for instance in WordBox.instances:
+        instance.inner_Button.destroy()
+        instance.outer_frame.destroy()
+        instance.inner_PicFrame.destroy()
+        instance.inner_LabelContext.destroy()
+        instance.inner_LabelTranslation.destroy()
+        instance.inner_LabelWord.destroy()
+
+    WordBox.button_container.clear()
+    WordBox.instances.clear()
+
+    create_wordboxes(recs)
 
 
 def delete_word_button_func(option_word_entry, option_translation_entry,
@@ -664,7 +558,6 @@ def delete_word_button_func(option_word_entry, option_translation_entry,
         return
     else:
         options_box.configure(state='normal')
-        conn = sqlite3.connect('WordsDB.sqlite')
         cur = conn.cursor()
         cur.execute('''DELETE FROM Words WHERE ID = ?''', (word_id,))
         conn.commit()
@@ -683,16 +576,14 @@ def delete_word_button_func(option_word_entry, option_translation_entry,
         delete_word_button.destroy()
         button_option_google_it.destroy()
         option_frame.destroy()
-        state_menu = 'main menu'
+        state_menu = MenuState.MAIN_MENU
 
         create_wordboxes(recs)
 
 
 def add_instance():
-    global state_menu
-    if state_menu != 'main menu':
+    if state_menu != MenuState.MAIN_MENU:
         return
-    conn = sqlite3.connect('WordsDB.sqlite')
     cur = conn.cursor()
     cur.execute('''INSERT INTO Words (Word, Translation, Context, Status, Timer, PICLINK) VALUES ('', '',
     '', 1, 0, NULL)''')
@@ -716,10 +607,7 @@ def add_instance():
 
 
 def combobox_function(choice):
-    global query_state
-    global page_classic
-    global page_no_contx
-    global page_no_pic
+    global query_state, page_classic, page_no_contx, page_no_pic
     global page_lvl_0, page_lvl_1, page_lvl_2, page_lvl_3, page_lvl_4, page_lvl_5
     if query_state == choice:
         return
@@ -733,112 +621,52 @@ def combobox_function(choice):
     WordBox.button_container.clear()
     WordBox.instances.clear()
 
-    if choice == 'all words':
-        query_state = choice
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
+    cur = conn.cursor()
+
+    if choice == QueryState.ALL_WORDS:
+        query_state = QueryState.ALL_WORDS
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
              ID FROM Words ORDER BY ID DESC LIMIT 29 OFFSET ?''', (page_classic * 29,))
-        recs = cur.fetchall()
-        cur.close()
-        create_wordboxes(recs)
-    elif choice == 'w/o context':
-        query_state = choice
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
+
+    elif choice == QueryState.WITHOUT_CONTEXT:
+        query_state = QueryState.WITHOUT_CONTEXT
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
                      ID FROM Words WHERE Context IS NULL ORDER BY ID DESC LIMIT 29 OFFSET ?''',
                     (page_no_contx * 29,))
-        recs = cur.fetchall()
-        cur.close()
-        create_wordboxes(recs)
-    elif choice == 'w/o picture':
-        query_state = choice
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
+
+    elif choice == QueryState.WITHOUT_PICTURE:
+        query_state = QueryState.WITHOUT_PICTURE
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
                      ID FROM Words WHERE PICLINK IS NULL ORDER BY ID DESC LIMIT 29 OFFSET ?''',
                     (page_no_pic * 29,))
-        recs = cur.fetchall()
-        cur.close()
-        create_wordboxes(recs)
-    elif choice == 'lvl 0':
+
+    elif choice.startswith(QueryState.LVL_PREFIX):
         query_state = choice
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
+        lvl_number = int(query_state.split(QueryState.LVL_PREFIX)[-1])
+
+        var_name = f"page_lvl_{lvl_number}"
+        current_page = globals()[var_name]
+
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                     ID FROM Words WHERE Status = 0 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_0 * 29,))
-        recs = cur.fetchall()
-        cur.close()
-        create_wordboxes(recs)
-    elif choice == 'lvl 1':
-        query_state = choice
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                     ID FROM Words WHERE Status = 1 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_1 * 29,))
-        recs = cur.fetchall()
-        cur.close()
-        create_wordboxes(recs)
-    elif choice == 'lvl 2':
-        query_state = choice
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                     ID FROM Words WHERE Status = 2 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_2 * 29,))
-        recs = cur.fetchall()
-        cur.close()
-        create_wordboxes(recs)
-    elif choice == 'lvl 3':
-        query_state = choice
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                     ID FROM Words WHERE Status = 3 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_3 * 29,))
-        recs = cur.fetchall()
-        cur.close()
-        create_wordboxes(recs)
-    elif choice == 'lvl 4':
-        query_state = choice
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                     ID FROM Words WHERE Status = 4 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_4 * 29,))
-        recs = cur.fetchall()
-        cur.close()
-        create_wordboxes(recs)
-    elif choice == 'lvl 5':
-        query_state = choice
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
-        cur.execute('''SELECT Word, Translation, Context, PICLINK,
-                     ID FROM Words WHERE Status = 5 ORDER BY ID DESC LIMIT 29 OFFSET ?''',
-                    (page_lvl_5 * 29,))
-        recs = cur.fetchall()
-        cur.close()
-        create_wordboxes(recs)
-    elif choice == 'random 10':
-        query_state = choice
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
+                     ID FROM Words WHERE Status = ? ORDER BY ID DESC LIMIT 29 OFFSET ?''',
+                    (lvl_number, current_page * 29,))
+
+    elif choice == QueryState.RANDOM_10:
+        query_state = QueryState.RANDOM_10
         cur.execute('''SELECT Word, Translation, Context, PICLINK,
                      ID FROM Words ORDER BY RANDOM() LIMIT 10''')
-        recs = cur.fetchall()
-        cur.close()
-        create_wordboxes(recs)
+
+    recs = cur.fetchall()
+    cur.close()
+
+    create_wordboxes(recs)
 
 
 def optionbutton_menu(word_id):
     global state_menu
-    state_menu = 'option menu'
+    state_menu = MenuState.OPTION_MENU
     options_box.configure(state='disabled')
 
-    conn = sqlite3.connect('WordsDB.sqlite')
     cur = conn.cursor()
     cur.execute('''SELECT Word, Translation, Context, Status, PICLINK, ID FROM Words WHERE ID = ?''',
                 (word_id,))
@@ -884,7 +712,7 @@ def optionbutton_menu(word_id):
         catch_the_error = ''
     option_context_entry.insert(0, catch_the_error)
 
-    pic_path = f'{current_folder}\\pics\\placeholder.jpg'
+    pic_path = template
     if rec[4] is None:
         label_image = customtkinter.CTkImage(
             Image.open(pic_path),
@@ -956,12 +784,11 @@ def optionbutton_menu(word_id):
 
 
 def tabview_func():
-    global state_menu
-    if state_menu != 'main menu':
+    if state_menu != MenuState.MAIN_MENU:
         return
+
+    cur = conn.cursor()
     if tabview_box.get() == '1':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
         cur.execute('''SELECT COUNT (Word) FROM Words WHERE Word != ?''', ('',))
         total_words = cur.fetchone()[0]
         cur.execute('''SELECT COUNT (Word) FROM Words WHERE Word != ? AND Context IS NOT NULL''', ('',))
@@ -971,10 +798,7 @@ def tabview_func():
         tab1_label1.configure(text=f'Всего слов: {total_words}')
         tab1_label2.configure(text=f'Есть контекст: {total_words_no_context}')
         tab1_label3.configure(text=f'Есть картинка: {total_words_no_picture}')
-        cur.close()
     elif tabview_box.get() == '2':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
         cur.execute('''SELECT COUNT (Status) FROM Words WHERE Status = 0''')
         words_lvl0 = cur.fetchone()[0]
         cur.execute('''SELECT COUNT (Status) FROM Words WHERE Status = 1''')
@@ -993,31 +817,35 @@ def tabview_func():
         tab2_label5.configure(text=f'3:  {words_lvl3}')
         tab2_label6.configure(text=f'4:  {words_lvl4}')
         tab2_label7.configure(text=f'5:  {words_lvl5}')
-        cur.close()
     elif tabview_box.get() == '4':
-        conn = sqlite3.connect('WordsDB.sqlite')
-        cur = conn.cursor()
         cur.execute('''SELECT quizcount FROM Quiz''')
         quiz_best_result = cur.fetchone()[0]
         tab4_label1.configure(text=f'Макс. слов подряд: {quiz_best_result}')
-        cur.close()
+
+    cur.close()
 
 
 def delete_unused_files_func():
-    global state_menu, current_folder
-    pics_folder = current_folder + '\\pics'
-    if find_words_entry.get() != 'del' or state_menu != 'main menu':
+    if find_words_entry.get() != 'del' or state_menu != MenuState.MAIN_MENU:
         return
-    conn = sqlite3.connect('WordsDB.sqlite')
+
     cur = conn.cursor()
     cur.execute('''SELECT PICLINK FROM Words WHERE PICLINK IS NOT NULL''')
     all_piclinks = cur.fetchall()
     cur.close()
-    all_files_db = [i[0].split('\\')[-1] for i in all_piclinks] + ['placeholder.jpg']
-    all_files = os.listdir(pics_folder)
-    for i in all_files:
-        if i not in all_files_db:
-            os.remove(pics_folder + f'\\{i}')
+
+    all_files_db = {i[0] for i in all_piclinks}
+    all_files_db.add('placeholder.jpg')
+
+    pics_folder = BASE_DIR / "pics"
+
+    if pics_folder.exists() and pics_folder.is_dir():
+        for file_path in pics_folder.iterdir():
+            if file_path.is_file() and file_path.name not in all_files_db:
+                try:
+                    file_path.unlink()
+                except OSError:
+                    pass
 
 
 def quiz_transform_word(wordfdb_tuple):
@@ -1061,22 +889,26 @@ def quiz_transform_word(wordfdb_tuple):
 
 
 def set_browserpath_func():
-    browser_path = filedialog.askopenfilename()
-    if browser_path == '':
+    chosen_path = filedialog.askopenfilename()
+    if not chosen_path:
         return
-    if not browser_path.split('.')[-1] == 'exe':
+
+    browser_path = Path(chosen_path)
+
+    if not os.access(browser_path, os.X_OK):
         return
-    conn = sqlite3.connect('WordsDB.sqlite')
+
     cur = conn.cursor()
-    cur.execute('''UPDATE Quiz SET browserpath = ?''', (browser_path,))
+
+    cur.execute("""UPDATE Quiz SET browserpath = ?""", (str(browser_path),))
+
     conn.commit()
     cur.close()
 
 
 def reset_stats():
-    if find_words_entry.get() != 'reset' or state_menu != 'main menu':
+    if find_words_entry.get() != 'reset' or state_menu != MenuState.MAIN_MENU:
         return
-    conn = sqlite3.connect('WordsDB.sqlite')
     cur = conn.cursor()
     cur.execute('UPDATE Words SET Status = 0')
     cur.execute('UPDATE Quiz SET quizcount = 0')
@@ -1087,40 +919,33 @@ def reset_stats():
 def google_it_func(option_word_entry):
     place_hd_content = option_word_entry.cget('placeholder_text')
     entry_content = option_word_entry.get()
-    if place_hd_content == '' and entry_content == '':
+
+    if entry_content == '' and place_hd_content == '':
         return
-    conn = sqlite3.connect('WordsDB.sqlite')
+
+    word_to_search = entry_content if entry_content != '' else place_hd_content
+
     cur = conn.cursor()
     cur.execute('''SELECT browserpath FROM Quiz''')
-    browser_path = cur.fetchone()[0]
-    if browser_path is None:
-        cur.close()
-        return
+    result = cur.fetchone()
     cur.close()
-    if entry_content != '' and place_hd_content != '':
-        query = entry_content + ' meaning'
-        search_url = f'https://www.google.com/search?q={query}'
-        try:
-            webbrowser.register('chrome', None, webbrowser.BackgroundBrowser(browser_path))
-            webbrowser.get('chrome').open(search_url)
-        except:
-            return
-    elif entry_content != '' and place_hd_content == '':
-        query = entry_content + ' meaning'
-        search_url = f'https://www.google.com/search?q={query}'
-        try:
-            webbrowser.register('chrome', None, webbrowser.BackgroundBrowser(browser_path))
-            webbrowser.get('chrome').open(search_url)
-        except:
-            return
-    elif entry_content == '' and place_hd_content != '':
-        query = place_hd_content + ' meaning'
-        search_url = f'https://www.google.com/search?q={query}'
-        try:
-            webbrowser.register('chrome', None, webbrowser.BackgroundBrowser(browser_path))
-            webbrowser.get('chrome').open(search_url)
-        except:
-            return
+
+    if not result or result[0] is None:
+        return
+
+    browser_path = result[0]
+
+    if not Path(browser_path).exists():
+        return
+
+    query = word_to_search + ' meaning'
+    search_url = f'https://google.com{query}'
+
+    try:
+        webbrowser.register('chrome', None, webbrowser.BackgroundBrowser(browser_path))
+        webbrowser.get('chrome').open(search_url)
+    except:
+        return
 
 
 def new_window():
@@ -1136,14 +961,21 @@ def new_window():
                        quiz_button1, quiz_button2, quiz_button3, quiz_button4, quiz_button5, to_be_picture_label):
         global correct_answers_inarow_count
         button_next.configure(state='normal')
-        conn = sqlite3.connect('WordsDB.sqlite')
+
+        btn_idx = button_number - 1
+        labels = [quiz_translationlabel1, quiz_translationlabel2, quiz_translationlabel3, quiz_translationlabel4,
+                  quiz_translationlabel5]
+        buttons = [quiz_button1, quiz_button2, quiz_button3, quiz_button4, quiz_button5]
+
         cur = conn.cursor()
-        cur.execute('''SELECT Context FROM Words WHERE ID = ?''', (quid_id, ))
-        context = cur.fetchone()[0]
-        cur.execute('''SELECT PICLINK FROM Words WHERE ID = ?''', (quid_id, ))
-        pic_path = cur.fetchone()[0]
-        if pic_path is None:
-            pic_path = f'{current_folder}\\pics\\placeholder.jpg'
+
+        cur.execute('''SELECT Context, PICLINK FROM Words WHERE ID = ?''', (quid_id,))
+        context, pic_name = cur.fetchone()
+
+        if pic_name is None:
+            pic_path = BASE_DIR / "pics" / "placeholder.jpg"
+        else:
+            pic_path = BASE_DIR / "pics" / pic_name
 
         to_be_picture_label.destroy()
         pic_image = customtkinter.CTkImage(Image.open(pic_path), size=(150, 150))
@@ -1164,6 +996,9 @@ def new_window():
                     context = ''.join(context)
             quiz_context_label.configure(text=context)
 
+        for btn in buttons:
+            btn.configure(state='disabled')
+
         if quid_id == translation_id:
             correct_answers_inarow_count += 1
             correct_answers_row_lb2.configure(text=correct_answers_inarow_count)
@@ -1172,283 +1007,110 @@ def new_window():
             quiz_count_max = cur.fetchone()[0]
             if correct_answers_inarow_count > quiz_count_max:
                 cur.execute('''UPDATE Quiz SET quizcount = ?''', (correct_answers_inarow_count,))
-                conn.commit()
+
             cur.execute('''SELECT Status FROM Words WHERE ID = ?''', (quid_id,))
             word_lvl = cur.fetchone()[0]
             if word_lvl < 5:
                 cur.execute('''UPDATE Words SET Status = Status + 1 WHERE ID = ?''', (quid_id,))
             conn.commit()
-            cur.close()
 
-            quiz_button1.configure(state='disabled')
-            quiz_button2.configure(state='disabled')
-            quiz_button3.configure(state='disabled')
-            quiz_button4.configure(state='disabled')
-            quiz_button5.configure(state='disabled')
-            if button_number == 1:
-                quiz_translationlabel1.configure(fg_color='#40d530')
-                quiz_button1.configure(state='disabled', text='✔', fg_color='#40d530')
-            elif button_number == 2:
-                quiz_translationlabel2.configure(fg_color='#40d530')
-                quiz_button2.configure(state='disabled', text='✔', fg_color='#40d530')
-            elif button_number == 3:
-                quiz_translationlabel3.configure(fg_color='#40d530')
-                quiz_button3.configure(state='disabled', text='✔', fg_color='#40d530')
-            elif button_number == 4:
-                quiz_translationlabel4.configure(fg_color='#40d530')
-                quiz_button4.configure(state='disabled', text='✔', fg_color='#40d530')
-            elif button_number == 5:
-                quiz_translationlabel5.configure(fg_color='#40d530')
-                quiz_button5.configure(state='disabled', text='✔', fg_color='#40d530')
+            labels[btn_idx].configure(fg_color='#40d530')
+            buttons[btn_idx].configure(text='✔', fg_color='#40d530')
+
         else:
             correct_answers_inarow_count = 0
             correct_answers_row_lb2.configure(text=correct_answers_inarow_count)
 
-            quiz_button1.configure(state='disabled')
-            quiz_button2.configure(state='disabled')
-            quiz_button3.configure(state='disabled')
-            quiz_button4.configure(state='disabled')
-            quiz_button5.configure(state='disabled')
             for num, val in enumerate(all_ids):
-                if num == 0 and val == quid_id:
-                    quiz_translationlabel1.configure(fg_color='#40d530')
-                elif num == 1 and val == quid_id:
-                    quiz_translationlabel2.configure(fg_color='#40d530')
-                elif num == 2 and val == quid_id:
-                    quiz_translationlabel3.configure(fg_color='#40d530')
-                elif num == 3 and val == quid_id:
-                    quiz_translationlabel4.configure(fg_color='#40d530')
-                elif num == 4 and val == quid_id:
-                    quiz_translationlabel5.configure(fg_color='#40d530')
-            if button_number == 1:
-                quiz_translationlabel1.configure(fg_color='#a41914')
-                quiz_button1.configure(state='disabled', text='✖', fg_color='#a41914')
-            elif button_number == 2:
-                quiz_translationlabel2.configure(fg_color='#a41914')
-                quiz_button2.configure(state='disabled', text='✖', fg_color='#a41914')
-            elif button_number == 3:
-                quiz_translationlabel3.configure(fg_color='#a41914')
-                quiz_button3.configure(state='disabled', text='✖', fg_color='#a41914')
-            elif button_number == 4:
-                quiz_translationlabel4.configure(fg_color='#a41914')
-                quiz_button4.configure(state='disabled', text='✖', fg_color='#a41914')
-            elif button_number == 5:
-                quiz_translationlabel5.configure(fg_color='#a41914')
-                quiz_button5.configure(state='disabled', text='✖', fg_color='#a41914')
+                if val == quid_id:
+                    labels[num].configure(fg_color='#40d530')
+                    break
+
+            labels[btn_idx].configure(fg_color='#a41914')
+            buttons[btn_idx].configure(text='✖', fg_color='#a41914')
+
+        cur.close()
 
     def create_widgets():
         global quiz_widgets_container
+        placeholder_path = BASE_DIR / "pics" / "placeholder.jpg"
 
-        placeholder_path = f'{current_folder}\\pics\\placeholder.jpg'
-        temp_list = []
-
-        conn = sqlite3.connect('WordsDB.sqlite')
         cur = conn.cursor()
 
-        cur.execute('''SELECT ID FROM Words WHERE Status < 5 ORDER BY RANDOM() LIMIT 1''')
-        mainword_id = cur.fetchone()[0]
-        cur.execute('''SELECT Word, Translation, Context, PICLINK, ID FROM Words WHERE ID = ?''', (mainword_id,))
-        mainword_tuple = (cur.fetchone())
-        mainword_tuple = quiz_transform_word(mainword_tuple)
-        temp_list.append(mainword_tuple)
+        cur.execute('''SELECT Word, Translation, Context, PICLINK, ID FROM Words 
+                       WHERE Status < 5 ORDER BY RANDOM() LIMIT 1''')
+        main_word_data = cur.fetchone()
 
-        cur.execute('''SELECT ID FROM Words WHERE ID != ? ORDER BY RANDOM() LIMIT 1''', (mainword_id,))
-        quiz_translationlabel1_id = cur.fetchone()[0]
-        cur.execute('''SELECT Word, Translation, Context, PICLINK, ID FROM Words WHERE ID = ?''',
-                    (quiz_translationlabel1_id,))
-        quiz_translationlabel1_tuple = quiz_transform_word(cur.fetchone())
-        temp_list.append(quiz_translationlabel1_tuple)
+        if not main_word_data:
+            cur.close()
+            return
 
-        cur.execute('''SELECT ID FROM Words WHERE ID != ?
-         AND ID != ? ORDER BY RANDOM() LIMIT 1''', (mainword_id, quiz_translationlabel1_id))
-        quiz_translationlabel2_id = cur.fetchone()[0]
-        cur.execute('''SELECT Word, Translation, Context, PICLINK, ID FROM Words WHERE ID = ?''',
-                    (quiz_translationlabel2_id,))
-        quiz_translationlabel2_tuple = quiz_transform_word(cur.fetchone())
-        temp_list.append(quiz_translationlabel2_tuple)
+        mainword_id = main_word_data[4]  # ID главного слова
+        mainword_tuple = quiz_transform_word(main_word_data)
 
-        cur.execute('''SELECT ID FROM Words WHERE ID != ?
-                 AND ID != ? AND ID != ? ORDER BY RANDOM() LIMIT 1''', (mainword_id,
-                                                                        quiz_translationlabel1_id,
-                                                                        quiz_translationlabel2_id))
-        quiz_translationlabel3_id = cur.fetchone()[0]
-        cur.execute('''SELECT Word, Translation, Context, PICLINK, ID FROM Words WHERE ID = ?''',
-                    (quiz_translationlabel3_id,))
-        quiz_translationlabel3_tuple = quiz_transform_word(cur.fetchone())
-        temp_list.append(quiz_translationlabel3_tuple)
-
-        cur.execute('''SELECT ID FROM Words WHERE ID != ?
-                         AND ID != ? AND ID != ?
-                          AND ID != ? ORDER BY RANDOM() LIMIT 1''', (mainword_id,
-                                                                               quiz_translationlabel1_id,
-                                                                               quiz_translationlabel2_id,
-                                                                               quiz_translationlabel3_id))
-        quiz_translationlabel4_id = cur.fetchone()[0]
-        cur.execute('''SELECT Word, Translation, Context, PICLINK, ID FROM Words WHERE ID = ?''',
-                    (quiz_translationlabel4_id,))
-        quiz_translationlabel4_tuple = quiz_transform_word(cur.fetchone())
-        temp_list.append(quiz_translationlabel4_tuple)
+        cur.execute('''SELECT Word, Translation, Context, PICLINK, ID FROM Words 
+                       WHERE ID != ? ORDER BY RANDOM() LIMIT 4''', (mainword_id,))
+        wrong_words_data = cur.fetchall()
         cur.close()
-        quiz_mainwordlabel = customtkinter.CTkLabel(master=quiz_window,
-                                                    text=mainword_tuple[0],
-                                                    fg_color='#C9D1D8',
-                                                    text_color='#0B7BDE',
-                                                    font=('Arial Black', mainword_tuple[1]),
-                                                    width=500, height=50, anchor='nw', compound='left',
-                                                    justify='left')
+
+        temp_list = [mainword_tuple]
+        for row in wrong_words_data:
+            temp_list.append(quiz_transform_word(row))
+
+        random.shuffle(temp_list)
+
+        quiz_mainwordlabel = customtkinter.CTkLabel(
+            master=quiz_window, text=mainword_tuple[0], fg_color='#C9D1D8', text_color='#0B7BDE',
+            font=('Arial Black', mainword_tuple[1]), width=500, height=50, anchor='nw', compound='left', justify='left'
+        )
         quiz_mainwordlabel.place(relx=0.05, rely=0.05)
         quiz_widgets_container.append(quiz_mainwordlabel)
 
-        l1 = random.choice(temp_list)
-        temp_list.remove(l1)
-        quiz_translationlabel1 = customtkinter.CTkLabel(master=quiz_window,
-                                                        text=l1[2],
-                                                        fg_color='#C9D1D8',
-                                                        text_color='black',
-                                                        font=('Yu Gothic UI Semibold', l1[3]),
-                                                        width=500, height=50, anchor='nw', compound='left',
-                                                        justify='left')
-        quiz_translationlabel1.place(relx=0.05, rely=0.35)
-        quiz_widgets_container.append(quiz_translationlabel1)
-        l2 = random.choice(temp_list)
-        temp_list.remove(l2)
-        quiz_translationlabel2 = customtkinter.CTkLabel(master=quiz_window,
-                                                        text=l2[2],
-                                                        fg_color='#C9D1D8',
-                                                        text_color='black',
-                                                        font=('Yu Gothic UI Semibold', l2[3]),
-                                                        width=500, height=50, anchor='nw', compound='left',
-                                                        justify='left')
-        quiz_translationlabel2.place(relx=0.05, rely=0.45)
-        quiz_widgets_container.append(quiz_translationlabel2)
-        l3 = random.choice(temp_list)
-        temp_list.remove(l3)
-        quiz_translationlabel3 = customtkinter.CTkLabel(master=quiz_window,
-                                                        text=l3[2],
-                                                        fg_color='#C9D1D8',
-                                                        text_color='black',
-                                                        font=('Yu Gothic UI Semibold', l3[3]),
-                                                        width=500, height=50, anchor='nw', compound='left',
-                                                        justify='left')
-        quiz_translationlabel3.place(relx=0.05, rely=0.55)
-        quiz_widgets_container.append(quiz_translationlabel3)
-        l4 = random.choice(temp_list)
-        temp_list.remove(l4)
-        quiz_translationlabel4 = customtkinter.CTkLabel(master=quiz_window,
-                                                        text=l4[2],
-                                                        fg_color='#C9D1D8',
-                                                        text_color='black',
-                                                        font=('Yu Gothic UI Semibold', l4[3]),
-                                                        width=500, height=50, anchor='nw', compound='left',
-                                                        justify='left')
-        quiz_translationlabel4.place(relx=0.05, rely=0.65)
-        quiz_widgets_container.append(quiz_translationlabel4)
-        l5 = temp_list[0]
-        quiz_translationlabel5 = customtkinter.CTkLabel(master=quiz_window,
-                                                        text=l5[2],
-                                                        fg_color='#C9D1D8',
-                                                        text_color='black',
-                                                        font=('Yu Gothic UI Semibold', l5[3]),
-                                                        width=500, height=50, anchor='nw', compound='left',
-                                                        justify='left')
-        quiz_translationlabel5.place(relx=0.05, rely=0.75)
-        quiz_widgets_container.append(quiz_translationlabel5)
-        all_ids = [l1[7], l2[7], l3[7], l4[7], l5[7]]
+        labels_list = []
+        for i, item in enumerate(temp_list):
+            y_pos = 0.35 + (i * 0.10)
 
-        quiz_button1 = customtkinter.CTkButton(master=quiz_window, width=50, height=50, text='O',
-                                               font=('', 20), fg_color='#BEC6CC', hover_color='#FFA60B',
-                                               state='normal', command=lambda: get_the_answer(mainword_id,
-                                                                                              l1[7], 1,
-                                                                                              quiz_translationlabel1,
-                                                                                              quiz_translationlabel2,
-                                                                                              quiz_translationlabel3,
-                                                                                              quiz_translationlabel4,
-                                                                                              quiz_translationlabel5,
-                                                                                              all_ids, quiz_button1,
-                                                                                              quiz_button2,
-                                                                                              quiz_button3,
-                                                                                              quiz_button4,
-                                                                                              quiz_button5,
-                                                                                              to_be_picture_label))
-        quiz_button1.place(relx=0.64, rely=0.35)
-        quiz_widgets_container.append(quiz_button1)
-        quiz_button2 = customtkinter.CTkButton(master=quiz_window, width=50, height=50, text='O',
-                                               font=('', 20), fg_color='#BEC6CC', hover_color='#FFA60B',
-                                               state='normal', command=lambda: get_the_answer(mainword_id,
-                                                                                              l2[7], 2,
-                                                                                              quiz_translationlabel1,
-                                                                                              quiz_translationlabel2,
-                                                                                              quiz_translationlabel3,
-                                                                                              quiz_translationlabel4,
-                                                                                              quiz_translationlabel5,
-                                                                                              all_ids, quiz_button1,
-                                                                                              quiz_button2,
-                                                                                              quiz_button3,
-                                                                                              quiz_button4,
-                                                                                              quiz_button5,
-                                                                                              to_be_picture_label
-                                                                                              ))
-        quiz_button2.place(relx=0.64, rely=0.45)
-        quiz_widgets_container.append(quiz_button2)
-        quiz_button3 = customtkinter.CTkButton(master=quiz_window, width=50, height=50, text='O',
-                                               font=('', 20), fg_color='#BEC6CC', hover_color='#FFA60B',
-                                               state='normal', command=lambda: get_the_answer(mainword_id,
-                                                                                              l3[7], 3,
-                                                                                              quiz_translationlabel1,
-                                                                                              quiz_translationlabel2,
-                                                                                              quiz_translationlabel3,
-                                                                                              quiz_translationlabel4,
-                                                                                              quiz_translationlabel5,
-                                                                                              all_ids, quiz_button1,
-                                                                                              quiz_button2,
-                                                                                              quiz_button3,
-                                                                                              quiz_button4,
-                                                                                              quiz_button5,
-                                                                                              to_be_picture_label
-                                                                                              ))
-        quiz_button3.place(relx=0.64, rely=0.55)
-        quiz_widgets_container.append(quiz_button3)
-        quiz_button4 = customtkinter.CTkButton(master=quiz_window, width=50, height=50, text='O',
-                                               font=('', 20), fg_color='#BEC6CC', hover_color='#FFA60B',
-                                               state='normal', command=lambda: get_the_answer(mainword_id,
-                                                                                              l4[7], 4,
-                                                                                              quiz_translationlabel1,
-                                                                                              quiz_translationlabel2,
-                                                                                              quiz_translationlabel3,
-                                                                                              quiz_translationlabel4,
-                                                                                              quiz_translationlabel5,
-                                                                                              all_ids, quiz_button1,
-                                                                                              quiz_button2,
-                                                                                              quiz_button3,
-                                                                                              quiz_button4,
-                                                                                              quiz_button5,
-                                                                                              to_be_picture_label
-                                                                                              ))
-        quiz_button4.place(relx=0.64, rely=0.65)
-        quiz_widgets_container.append(quiz_button4)
-        quiz_button5 = customtkinter.CTkButton(master=quiz_window, width=50, height=50, text='O',
-                                               font=('', 20), fg_color='#BEC6CC', hover_color='#FFA60B',
-                                               state='normal', command=lambda: get_the_answer(mainword_id,
-                                                                                              l5[7], 5,
-                                                                                              quiz_translationlabel1,
-                                                                                              quiz_translationlabel2,
-                                                                                              quiz_translationlabel3,
-                                                                                              quiz_translationlabel4,
-                                                                                              quiz_translationlabel5,
-                                                                                              all_ids, quiz_button1,
-                                                                                              quiz_button2,
-                                                                                              quiz_button3,
-                                                                                              quiz_button4,
-                                                                                              quiz_button5,
-                                                                                              to_be_picture_label
-                                                                                              ))
-        quiz_button5.place(relx=0.64, rely=0.75)
-        quiz_widgets_container.append(quiz_button5)
+            lbl = customtkinter.CTkLabel(
+                master=quiz_window, text=item[2], fg_color='#C9D1D8', text_color='black',
+                font=('Yu Gothic UI Semibold', item[3]), width=500, height=50, anchor='nw', compound='left',
+                justify='left'
+            )
+            lbl.place(relx=0.05, rely=y_pos)
+            quiz_widgets_container.append(lbl)
+            labels_list.append(lbl)
+
+        all_ids = [item[7] for item in temp_list]
+
         to_be_picture_image = customtkinter.CTkImage(Image.open(placeholder_path), size=(150, 150))
         to_be_picture_label = customtkinter.CTkLabel(master=quiz_window, width=150, height=150, fg_color='#b0f1f5',
                                                      text='', image=to_be_picture_image)
         to_be_picture_label.place(relx=0.65, rely=0.05)
         quiz_widgets_container.append(to_be_picture_label)
+
+        buttons_list = []
+        for i in range(5):
+            y_pos = 0.35 + (i * 0.10)
+
+            btn = customtkinter.CTkButton(
+                master=quiz_window, width=50, height=50, text='O',
+                font=('', 20), fg_color='#BEC6CC', hover_color='#FFA60B', state='normal'
+            )
+            btn.place(relx=0.64, rely=y_pos)
+            quiz_widgets_container.append(btn)
+            buttons_list.append(btn)
+
+        for i in range(5):
+            buttons_list[i].configure(
+                command=lambda idx=i: get_the_answer(
+                    mainword_id,
+                    temp_list[idx][7],
+                    idx + 1,
+                    labels_list[0], labels_list[1], labels_list[2], labels_list[3], labels_list[4],
+                    all_ids,
+                    buttons_list[0], buttons_list[1], buttons_list[2], buttons_list[3], buttons_list[4],
+                    to_be_picture_label
+                )
+            )
 
     def quit_quiz():
         global correct_answers_inarow_count
@@ -1469,13 +1131,8 @@ def new_window():
                                           corner_radius=5, font=('Comic Sans MS', 16), border_color='#31C50D',
                                           fg_color='#2C0776', hover_color='#E5611F',
                                           command=next_button_func, state='disabled')
-    button_next.place(relx=0.85, rely=0.05)
+    button_next.place(relx=0.75, rely=0.45)
 
-    quit_button = customtkinter.CTkButton(master=quiz_window, width=60, height=40, text='Finish',
-                                          corner_radius=5, font=('Comic Sans MS', 16), border_color='#31C50D',
-                                          fg_color='#0C2940', hover_color='#2C0776', text_color='#08E7D3',
-                                          command=quit_quiz)
-    quit_button.place(relx=0.85, rely=0.15)
     choose_the_answer = customtkinter.CTkLabel(master=quiz_window, text='Choose the right answer',
                                                font=('Yu Gothic UI Semibold', 20), text_color='black')
     choose_the_answer.place(relx=0.2, rely=0.29)
@@ -1497,7 +1154,16 @@ def new_window():
                                                 justify='left')
     quiz_context_label.place(relx=0.05, rely=0.15)
 
+    quiz_window.protocol("WM_DELETE_WINDOW", quit_quiz)
     create_widgets()
+
+
+def on_closing_main_window():
+    try:
+        conn.close()
+    except:
+        pass
+    root.destroy()
 
 
 switch_var = customtkinter.StringVar(value="off")
@@ -1512,11 +1178,11 @@ scroll_frame = customtkinter.CTkScrollableFrame(master=root, width=900, height=6
                                                 scrollbar_button_color='#041C02')
 scroll_frame.place(relx=0.01, rely=0.29)
 
-left_button = customtkinter.CTkButton(master=root, text='<<', command=lefttbutton, width=75, height=30,
+left_button = customtkinter.CTkButton(master=root, text='<<', command=left_button, width=75, height=30,
                                       corner_radius=10, fg_color='#2C0776', hover_color='#E5611F',
                                       font=('Comic Sans MS', 20))
 left_button.place(relx=0.5, rely=0.25)
-right_button = customtkinter.CTkButton(master=root, text='>>', command=rightbutton, width=75, height=30,
+right_button = customtkinter.CTkButton(master=root, text='>>', command=right_button, width=75, height=30,
                                        corner_radius=10, fg_color='#2C0776', hover_color='#E5611F',
                                        font=('Comic Sans MS', 20))
 right_button.place(relx=0.59, rely=0.25)
@@ -1569,7 +1235,6 @@ tab_3 = tabview_box.add('3')
 tab_4 = tabview_box.add('4')
 tab_5 = tabview_box.add('5')
 
-conn = sqlite3.connect('WordsDB.sqlite')
 cur = conn.cursor()
 
 cur.execute('''SELECT COUNT (Word) FROM Words WHERE Word != ?''', ('', ))
@@ -1659,5 +1324,8 @@ tab5_button2 = customtkinter.CTkButton(master=tab_5, width=60, height=40, text='
 tab5_button2.place(relx=0.05, rely=0.15)
 
 
-start_program()
-root.mainloop()
+root.protocol("WM_DELETE_WINDOW", on_closing_main_window)
+
+if __name__ == "__main__":
+    start_program()
+    root.mainloop()
